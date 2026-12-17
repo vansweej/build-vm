@@ -10,12 +10,14 @@
 #             ~/.ssh/authorized_keys, and write an ssh_config for ai@guest
 #             via Mac localhost:2232.
 #   attach    Attach the seed ISO to the VM as a CD (VM must be stopped),
-#             with --connect, then run connect; only warns if prlctl does
-#             not positively report state=connected.
-#   connect   Idempotent: connect the attached seed CD unless prlctl
-#             positively reports state=connected (stopped or running VM;
-#             on a running guest udev then starts spike-seed-hotplug).
-#             Exits 1 if it is still not reported as connected.
+#             with --connect, then run connect; only warns if the CD is
+#             still disconnected.
+#   connect   Idempotent: prlctl list -i shows state=disconnected only for
+#             a disconnected drive (a connected one has no state text), so
+#             only such a seed CD gets --connect and a re-check (stopped or
+#             running VM; on a running guest udev then starts
+#             spike-seed-hotplug). Exits 1 if the seed CD line is missing or
+#             still shows state=disconnected.
 #   detach    Remove the seed CD from the VM (VM must be stopped).
 #   unstick   Free Mac localhost:2232 after a guest reset or snapshot-switch.
 #             The dead guest's TCP session never closes, so its Mac sshd
@@ -88,12 +90,13 @@ seed_line() {
   printf '%s\n' "$info" | awk -v p="$iso" 'index($0, p) && !found { print; found = 1 }'
 }
 
-# connect_seed: make sure the attached seed CD is connected. Only a line
-# that positively shows state=connected counts; anything else (including
-# a stopped VM's line without any state text) gets a --connect and a
-# re-check. On a running guest a live connect makes udev start
-# spike-seed-hotplug. Returns 1 with a WARNING unless the re-check shows
-# state=connected.
+# connect_seed: make sure the attached seed CD is connected. prlctl list -i
+# prints state=disconnected only for a disconnected drive; a connected
+# drive's line has no state text (live-verified on a stopped and a running
+# VM). A disconnected seed CD gets one --connect and a re-check. On a
+# running guest a live connect makes udev start spike-seed-hotplug.
+# Returns 1 if the seed CD line is missing or still shows
+# state=disconnected.
 connect_seed() {
   dev="$(seed_device)"
   dev="${dev%:}"
@@ -104,8 +107,14 @@ connect_seed() {
       return 1
       ;;
   esac
-  case "$(seed_line)" in
-    *state=connected*)
+  line="$(seed_line)"
+  if [ -z "$line" ]; then
+    echo "spike-seed: ERROR: no prlctl list -i line for the seed CD on ${vm}" >&2
+    return 1
+  fi
+  case "$line" in
+    *state=disconnected*) ;;
+    *)
       echo "spike-seed: OK ${dev} already connected on ${vm}"
       return 0
       ;;
@@ -113,14 +122,16 @@ connect_seed() {
   prlctl set "$vm" --device-set "$dev" --connect || true
   line="$(seed_line)"
   case "$line" in
-    *state=connected*)
-      echo "spike-seed: OK ${dev} connected now on ${vm}"
-      return 0
+    "")
+      echo "spike-seed: ERROR: no prlctl list -i line for the seed CD on ${vm} after --connect" >&2
+      return 1
+      ;;
+    *state=disconnected*)
+      echo "spike-seed: ERROR: ${dev} is still disconnected: ${line}" >&2
+      return 1
       ;;
   esac
-  echo "spike-seed: WARNING: ${dev} not confirmed connected: ${line}" >&2
-  echo "spike-seed: once ${vm} runs: bash scripts/spike-seed.sh connect" >&2
-  return 1
+  echo "spike-seed: OK ${dev} connected now on ${vm}"
 }
 
 listener_pids() {
@@ -217,7 +228,7 @@ attach() {
     echo "spike-seed: OK seed CD already attached to ${vm}"
   fi
   if ! connect_seed; then
-    echo "spike-seed: WARNING: seed CD connection unconfirmed; after start run: bash scripts/spike-seed.sh connect" >&2
+    echo "spike-seed: WARNING: seed CD is still disconnected; after start run: bash scripts/spike-seed.sh connect" >&2
   fi
 }
 

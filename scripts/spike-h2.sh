@@ -131,12 +131,40 @@ wait_net() {
   say "net wait s=${waited}"
 }
 
+# clock_step: a snapshot restore leaves the clock minutes behind while
+# timedatectl still says synchronized, so restart systemd-timesyncd and
+# wait up to 30 s for its "Initial clock synchronization" journal line.
+# Not stepping within 30 s is reported, never a failure.
+clock_step() {
+  since="$(date '+%Y-%m-%d %H:%M:%S')"
+  systemctl restart systemd-timesyncd 2>/dev/null || true
+  stepped="no"
+  cwait=0
+  while [ "$cwait" -lt 30 ]; do
+    tlog="$(journalctl -u systemd-timesyncd -o cat --no-pager --since "$since" 2>/dev/null || true)"
+    case "$tlog" in
+      *"Initial clock synchronization"*)
+        stepped="yes"
+        break
+        ;;
+    esac
+    cwait=$((cwait + 1))
+    sleep 1
+  done
+  if [ "$stepped" = "yes" ]; then
+    say "clock step s=${cwait}"
+  else
+    say "clock step none"
+  fi
+}
+
 # precheck: refuse unless restored from tunnel-works-b; record the start.
 precheck() {
   if [ -e "$probe" ]; then
     die "${probe} exists: restore tunnel-works-b first"
   fi
   read_rev
+  clock_step
   iface="$(first_iface)"
   ip_before="$(ipv4 "$iface")"
   printf '%s\n' "$ip_before" >"${out}/${tag}-ip-before.txt"

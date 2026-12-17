@@ -71,17 +71,35 @@ bash "${here}/spike-seed.sh" attach "$vm"
 prlctl list -i "$vm"
 prlctl start "$vm"
 sleep 5
-# Re-read the CD state now that the VM runs. Only state=connected counts.
-info="$(prlctl list -i "$vm")"
-cd0="$(printf '%s\n' "$info" | awk '$1 ~ /^cdrom0/ && !found { print; found = 1 }')"
+# Re-read the CD state now that the VM runs. prlctl list -i shows
+# state=disconnected only for a disconnected drive; a connected drive's
+# line has no state text (live-verified).
+cdrom0_line() {
+  cinfo="$(prlctl list -i "$vm" 2>/dev/null || true)"
+  printf '%s\n' "$cinfo" | awk '$1 ~ /^cdrom0/ && !found { print; found = 1 }'
+}
+cd0="$(cdrom0_line)"
+if [ -z "$cd0" ]; then
+  echo "recreate-vm: ERROR: prlctl list -i ${vm} shows no cdrom0 line" >&2
+  exit 1
+fi
 case "$cd0" in
-  *state=connected*) echo "recreate-vm: OK cdrom0: ${cd0}" ;;
-  *)
-    echo "recreate-vm: WARNING: cdrom0 not confirmed connected: ${cd0}" >&2
-    echo "recreate-vm: if the console shows the EDK2 firmware menu, run:" >&2
-    echo "  prlctl set ${vm} --device-set cdrom0 --connect" >&2
-    echo "  prlctl reset ${vm}" >&2
+  *state=disconnected*)
+    prlctl set "$vm" --device-set cdrom0 --connect || true
+    cd0="$(cdrom0_line)"
+    case "$cd0" in
+      "" | *state=disconnected*)
+        echo "recreate-vm: ERROR: cdrom0 is still disconnected: ${cd0}" >&2
+        echo "recreate-vm: fix it on the Mac with these two commands:" >&2
+        echo "  prlctl set ${vm} --device-set cdrom0 --connect" >&2
+        echo "  prlctl reset ${vm}" >&2
+        exit 1
+        ;;
+    esac
+    echo "recreate-vm: OK cdrom0 connected now; the VM booted without it, so run:"
+    echo "  prlctl reset ${vm}"
     ;;
+  *) echo "recreate-vm: OK cdrom0 already connected" ;;
 esac
 bash "${here}/spike-seed.sh" connect "$vm" || true
 
