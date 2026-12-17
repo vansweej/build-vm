@@ -16,31 +16,6 @@ in
       default = hostCfg.macUser;
       description = "Mac-side user the guest tunnels back to over autossh. Must be set per-host.";
     };
-    staticIp = lib.mkOption {
-      type = lib.types.str;
-      default = hostCfg.staticIp;
-      description = "Static IPv4 address for the guest on the Parallels Shared network.";
-    };
-    prefixLength = lib.mkOption {
-      type = lib.types.int;
-      default = hostCfg.prefixLength;
-      description = "CIDR prefix length for staticIp.";
-    };
-    gateway = lib.mkOption {
-      type = lib.types.str;
-      default = hostCfg.gateway;
-      description = "Default gateway for the guest's static networking.";
-    };
-    nameservers = lib.mkOption {
-      type = lib.types.listOf lib.types.str;
-      default = hostCfg.nameservers;
-      description = "DNS nameservers for the guest.";
-    };
-    interface = lib.mkOption {
-      type = lib.types.str;
-      default = hostCfg.interface;
-      description = "Guest NIC name on the Parallels Shared network (e.g. enp0s5).";
-    };
     tunnelTargetHost = lib.mkOption {
       type = lib.types.str;
       default = hostCfg.tunnelTargetHost;
@@ -124,24 +99,28 @@ in
 
     system.stateVersion = "24.05";
 
-    # --- Static networking (Pitfall #3) ------------------------------------
-    # No guest-side networking.hosts entry and no ssh alias for the Mac here:
-    # the guest reaches the Mac only via the outbound autossh reverse tunnel
-    # (below), never via a guest-resolved hostname/IP alias baked into
-    # /etc/hosts. Keep this deliberately dumb.
+    # --- DHCP networking via systemd-networkd + resolved -------------------
+    # Address AND DNS come from the Parallels Shared-network DHCP lease. No
+    # resolver address is ever configured in this repo. Hypothesis 1 is
+    # UNDER TEST in the spike-nixos runs (not confirmed): the hardcoded
+    # public resolver used before failed on the corporate network path
+    # while the DHCP-provided resolver worked. FallbackDNS is set empty so
+    # systemd-resolved cannot silently fall back to its compiled-in public
+    # resolvers. The network matches any en* NIC by name glob, so there is
+    # no per-host interface name. The guest's own address does not matter:
+    # the Mac reaches the guest only through a guest-initiated reverse
+    # tunnel.
     networking.hostName = "builder-base";
     networking.useDHCP = false;
-    networking.interfaces.${cfg.interface} = {
-      useDHCP = false;
-      ipv4.addresses = [
-        {
-          address = cfg.staticIp;
-          prefixLength = cfg.prefixLength;
-        }
-      ];
+    networking.useNetworkd = true;
+    systemd.network.enable = true;
+    systemd.network.networks."10-ether" = {
+      matchConfig.Name = "en*";
+      networkConfig.DHCP = "ipv4";
+      linkConfig.RequiredForOnline = "routable";
     };
-    networking.defaultGateway = cfg.gateway;
-    networking.nameservers = cfg.nameservers;
+    services.resolved.enable = true;
+    services.resolved.settings.Resolve.FallbackDNS = [ ];
 
     # --- sshd, users, passwordless sudo ------------------------------------
     services.openssh = {

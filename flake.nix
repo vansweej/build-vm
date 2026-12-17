@@ -95,20 +95,24 @@
             # the M0 gate itself -- that's the live Phase 6/7 sessions.
             base-merged = pkgs.runCommand "base-merged-check" { } (
               let
-                ifaceAddrs = tcfg.networking.interfaces.${tcfg.buildVm.interface}.ipv4.addresses;
-                hasStaticAddr = builtins.any (
-                  a: a.address == "10.211.55.100" && a.prefixLength == 24
-                ) ifaceAddrs;
+                ifaceNet = tcfg.systemd.network.networks."10-ether" or null;
+                ifaceIsDhcp =
+                  ifaceNet != null
+                  && ifaceNet.matchConfig.Name == "en*"
+                  && ifaceNet.networkConfig.DHCP == "ipv4";
                 tunnelUnit = tcfg.systemd.services.nix-builder-tunnel or null;
                 tunnelWantedByMultiUser =
                   tunnelUnit != null && builtins.elem "multi-user.target" tunnelUnit.wantedBy;
                 allChecks = [
                   (tcfg.services.openssh.settings.PasswordAuthentication == false)
-                  (tcfg.networking.useDHCP == false)
+                  tcfg.networking.useNetworkd
+                  (tcfg.networking.nameservers == [ ])
+                  tcfg.services.resolved.enable
+                  (tcfg.services.resolved.settings.Resolve.FallbackDNS == [ ])
                   (tcfg.security.sudo.wheelNeedsPassword == false)
                   (builtins.elem "wheel" tcfg.users.users.parallels.extraGroups)
                   tunnelWantedByMultiUser
-                  hasStaticAddr
+                  ifaceIsDhcp
                 ];
                 allPass = builtins.all (x: x) allChecks;
               in
