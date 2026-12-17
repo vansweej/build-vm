@@ -17,11 +17,14 @@ pkgs.testers.runNixOSTest {
     {
       imports = [ baseModule ];
       _module.args.hostCfg = hostCfg;
+      # base.nix forbids console autologin outside the parallels-dev profile;
+      # neutralise any default the NixOS test instrumentation might set.
+      services.getty.autologinUser = lib.mkForce null;
     };
 
   testScript = ''
     machine.wait_for_unit("sshd.service")
     machine.succeed("systemctl is-active sshd.service")
-    machine.succeed("systemctl is-enabled nix-builder-tunnel.service")
+    machine.succeed("systemctl is-active systemd-resolved.service")
   '';
 }

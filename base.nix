@@ -14,17 +14,30 @@ in
     macUser = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = hostCfg.macUser;
-      description = "Mac-side user the guest tunnels back to over autossh. Must be set per-host.";
+      description = "Mac-side user the guest tunnels back to over autossh (used by profiles/parallels-dev.nix). Must be set per-host.";
     };
     tunnelTargetHost = lib.mkOption {
       type = lib.types.str;
       default = hostCfg.tunnelTargetHost;
-      description = "Host (Mac) that the guest's autossh reverse tunnel connects to.";
+      description = "Host (Mac) that the guest's autossh reverse tunnel connects to (used by profiles/parallels-dev.nix).";
     };
     authorizedKeys = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = hostCfg.authorizedKeys;
       description = "Public keys authorized for the parallels and root users on the guest.";
+    };
+    environment = lib.mkOption {
+      type = lib.types.enum [
+        "prod"
+        "dev"
+      ];
+      default = "prod";
+      description = "Deployment environment. Dev-only hacks (profiles/parallels-dev.nix) are forbidden when this is prod.";
+    };
+    devHacks = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Set to true only by profiles/parallels-dev.nix (console autologin, reverse tunnel, seed-CD key import).";
     };
   };
 
@@ -38,6 +51,14 @@ in
       {
         assertion = cfg.macUser != null;
         message = "buildVm.macUser must be set (per-host: janvansweevelt or vansweej); it is null.";
+      }
+      {
+        assertion = !(cfg.devHacks && cfg.environment == "prod");
+        message = "buildVm.devHacks (profiles/parallels-dev.nix) must not be enabled when buildVm.environment is prod.";
+      }
+      {
+        assertion = null == config.services.getty.autologinUser || cfg.devHacks;
+        message = "services.getty.autologinUser is only allowed with buildVm.devHacks (profiles/parallels-dev.nix).";
       }
     ];
 
@@ -79,7 +100,6 @@ in
     # no per-host interface name. The guest's own address does not matter:
     # the Mac reaches the guest only through a guest-initiated reverse
     # tunnel.
-    networking.hostName = "builder-base";
     networking.useDHCP = false;
     networking.useNetworkd = true;
     systemd.network.enable = true;
@@ -124,47 +144,11 @@ in
     # afterwards too, including with this line removed -- the freeze turned
     # out to be tied to live `switch` activation generally (specifically
     # suspected: a live DHCP->static networking reconfiguration), not
-    # specifically to prl-tools. Left commented out for M0 purely out of
-    # caution (plan resolution path (b)); the actual aarch64 prl-tools
-    # outcome is still an open question. See docs/ssh-foundation.md Open
-    # Decisions -- do not treat this as a confirmed finding.
-    # hardware.parallels.enable = true;
+    # specifically to prl-tools. The option is left unset here: it was
+    # commented out for M0 purely out of caution (plan resolution path (b)),
+    # and the spike runs with no prl-tools at all. The actual aarch64
+    # prl-tools outcome is still an open question. See docs/ssh-foundation.md
+    # Open Decisions -- do not treat this as a confirmed finding.
 
-    # --- Guest -> Mac reverse tunnel (Pitfall #4) ---------------------------
-    # autossh keeps an outbound reverse tunnel open so the Mac can reach the
-    # guest's sshd on localhost:2222 (Mac->guest store hop uses this port).
-    # This is the *other* SSH hop from the Mac->guest nix-builder identity:
-    # here the guest authenticates outbound to the Mac as cfg.macUser, using
-    # a key generated ON THE GUEST (-i below), whose public half must be
-    # appended to cfg.macUser's ~/.ssh/authorized_keys on the Mac. If that
-    # key is missing, autossh refuses and it looks exactly like a Parallels
-    # networking failure.
-    #
-    # StrictHostKeyChecking=no + UserKnownHostsFile=/dev/null (A6) are
-    # deliberate here: this is our own Mac, over a host-only link, with
-    # unattended first-connect on every fresh guest. Without this pairing, a
-    # regenerated Mac host key would trip "HOST KEY CHANGED" on the guest
-    # side and silently kill the tunnel. Revisit at M3.
-    #
-    # Restart on failure: PTY-severance on restart is expected and handled
-    # by Restart=always + RestartSec.
-    systemd.services.nix-builder-tunnel = {
-      description = "Reverse SSH tunnel to Mac for remote Nix builder access";
-      after = [ "network-online.target" ];
-      wants = [ "network-online.target" ];
-      wantedBy = [ "multi-user.target" ];
-
-      # Must be at the service top level, NOT under serviceConfig.
-      environment.AUTOSSH_GATETIME = "0";
-
-      path = [ pkgs.autossh ];
-
-      serviceConfig = {
-        User = "parallels";
-        Restart = "always";
-        RestartSec = 10;
-        ExecStart = "${pkgs.autossh}/bin/autossh -M 0 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i /home/parallels/.ssh/id_guest -N -R 2222:localhost:22 ${cfg.macUser}@${cfg.tunnelTargetHost}";
-      };
-    };
   };
 }
