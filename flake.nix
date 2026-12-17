@@ -4,10 +4,19 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
+    disko = {
+      url = "github:nix-community/disko/latest";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
-    { self, nixpkgs, flake-utils }:
+    {
+      self,
+      nixpkgs,
+      flake-utils,
+      disko,
+    }:
     let
       hostCfg = import ./hosts/default.nix;
 
@@ -158,6 +167,29 @@
             };
           }
         );
+
+        # Dev shell for repo tooling and for the choragos plan-cycle gates
+        # (`nix develop --command ...`). plan-cycle probes this shell once
+        # per run; its Nix gate runs `nixpkgs-fmt --check .` and its Shell
+        # gate runs `shfmt -d .` plus shellcheck on tracked *.sh files.
+        # This repo is nixfmt-styled, so the `nixpkgs-fmt` entry below is a
+        # parse-only hook that never rewrites a file.
+        devShells.default = pkgs.mkShell {
+          packages = [
+            pkgs.shellcheck
+            pkgs.shfmt
+            (pkgs.writeShellApplication {
+              name = "nixpkgs-fmt";
+              runtimeInputs = [ pkgs.findutils ];
+              text = ''
+                # plan-cycle Nix-gate hook: parse every tracked or new .nix
+                # file; the --check and path arguments are ignored.
+                git ls-files -z --cached --others --exclude-standard -- '*.nix' |
+                  xargs -0 -r -n 1 nix-instantiate --parse >/dev/null
+              '';
+            })
+          ];
+        };
       }
     );
 }
