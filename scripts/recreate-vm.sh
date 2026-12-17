@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # recreate-vm.sh: rebuild the single spike VM spike-nixos from scratch,
 # reproducibly: create the VM, attach the installer ISO and the NIXSEED seed
-# CD, start it. The guest side is then ONE command at the VM console.
+# CD, connect both CDs, start it. The guest side is then a short typed
+# sequence at the VM console (printed at the end; no clipboard needed).
 #
 # Usage: SPIKE_VM_DISTRIBUTION=<value> bash scripts/recreate-vm.sh <nixos-aarch64-installer.iso> [vm-name]
 # SPIKE_VM_DISTRIBUTION (required) is the `prlctl create -d` value recorded
@@ -58,17 +59,44 @@ prlctl set "$vm" --device-set net0 --type shared
 info="$(prlctl list -i "$vm")"
 case "$info" in
   *cdrom0*) prlctl set "$vm" --device-set cdrom0 --image "$iso" ;;
-  *) prlctl set "$vm" --device-add cdrom --image "$iso" ;;
+  *) prlctl set "$vm" --device-add cdrom --image "$iso" --connect ;;
 esac
+# A newly set image showed state=disconnected and the VM then landed in
+# the EDK2 firmware menu, so connect cdrom0 before the first start.
+if ! prlctl set "$vm" --device-set cdrom0 --connect; then
+  echo "recreate-vm: WARNING: cdrom0 --connect failed while stopped; see the check after start" >&2
+fi
 prlctl set "$vm" --device-bootorder "cdrom0 hdd0"
 bash "${here}/spike-seed.sh" attach "$vm"
 prlctl list -i "$vm"
 prlctl start "$vm"
+sleep 5
+# Re-read the CD state now that the VM runs. Only state=connected counts.
+info="$(prlctl list -i "$vm")"
+cd0="$(printf '%s\n' "$info" | awk '$1 ~ /^cdrom0/ && !found { print; found = 1 }')"
+case "$cd0" in
+  *state=connected*) echo "recreate-vm: OK cdrom0: ${cd0}" ;;
+  *)
+    echo "recreate-vm: WARNING: cdrom0 not confirmed connected: ${cd0}" >&2
+    echo "recreate-vm: if the console shows the EDK2 firmware menu, run:" >&2
+    echo "  prlctl set ${vm} --device-set cdrom0 --connect" >&2
+    echo "  prlctl reset ${vm}" >&2
+    ;;
+esac
+bash "${here}/spike-seed.sh" connect "$vm" || true
 
 cat <<'EOF'
 recreate-vm: OK spike-nixos started from the installer ISO with the seed CD.
-At the spike-nixos console run:
-  sudo nix --extra-experimental-features 'nix-command flakes' run github:vansweej/build-vm#install -- spike-nixos
-Then in the guest: sudo poweroff
-Then on the Mac:   prlctl set spike-nixos --device-set cdrom0 --disconnect && prlctl start spike-nixos
+Type at the spike-nixos console, one line at a time:
+  setfont ter-v32n
+  sudo -i
+  export NIX_CONFIG='experimental-features = nix-command flakes'
+  nix run github:vansweej/build-vm#install
+  poweroff
+setfont is optional (bigger font). install defaults to spike-nixos
+and asks before it wipes the disk.
+Then on the Mac (repo root):
+  prlctl set spike-nixos --device-set cdrom0 --disconnect
+  prlctl start spike-nixos
+  bash scripts/spike-seed.sh connect
 EOF

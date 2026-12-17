@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # spike-seed.sh: Mac-side key plumbing for the single spike VM spike-nixos.
 #
-# Usage: bash scripts/spike-seed.sh <build|attach|detach|unstick|teardown> [vm-name]
+# Usage: bash scripts/spike-seed.sh <build|attach|connect|detach|unstick|teardown> [vm-name]
 # vm-name defaults to spike-nixos; any other name is refused (single-VM policy).
 #
 #   build     Create per-VM keys once (tunnel key, ai key) under the state dir,
@@ -9,7 +9,13 @@
 #             Mac sshd host key), (re)write ONE tagged, RESTRICTED line in
 #             ~/.ssh/authorized_keys, and write an ssh_config for ai@guest
 #             via Mac localhost:2232.
-#   attach    Attach the seed ISO to the VM as a CD (VM must be stopped).
+#   attach    Attach the seed ISO to the VM as a CD (VM must be stopped),
+#             with --connect, then run connect; only warns if prlctl does
+#             not positively report state=connected.
+#   connect   Idempotent: connect the attached seed CD unless prlctl
+#             positively reports state=connected (stopped or running VM;
+#             on a running guest udev then starts spike-seed-hotplug).
+#             Exits 1 if it is still not reported as connected.
 #   detach    Remove the seed CD from the VM (VM must be stopped).
 #   unstick   Free Mac localhost:2232 after a guest reset or snapshot-switch.
 #             The dead guest's TCP session never closes, so its Mac sshd
@@ -74,6 +80,47 @@ remove_tagged_key() {
 seed_device() {
   info="$(prlctl list -i "$vm" 2>/dev/null || true)"
   printf '%s\n' "$info" | awk -v p="$iso" 'index($0, p) && !found { print $1; found = 1 }'
+}
+
+# seed_line: the whole prlctl list -i line of the seed CD (has its state).
+seed_line() {
+  info="$(prlctl list -i "$vm" 2>/dev/null || true)"
+  printf '%s\n' "$info" | awk -v p="$iso" 'index($0, p) && !found { print; found = 1 }'
+}
+
+# connect_seed: make sure the attached seed CD is connected. Only a line
+# that positively shows state=connected counts; anything else (including
+# a stopped VM's line without any state text) gets a --connect and a
+# re-check. On a running guest a live connect makes udev start
+# spike-seed-hotplug. Returns 1 with a WARNING unless the re-check shows
+# state=connected.
+connect_seed() {
+  dev="$(seed_device)"
+  dev="${dev%:}"
+  case "$dev" in
+    cdrom[0-9] | cdrom[0-9][0-9]) ;;
+    *)
+      echo "spike-seed: no seed CD attached to ${vm} ('${dev}'); run attach first" >&2
+      return 1
+      ;;
+  esac
+  case "$(seed_line)" in
+    *state=connected*)
+      echo "spike-seed: OK ${dev} already connected on ${vm}"
+      return 0
+      ;;
+  esac
+  prlctl set "$vm" --device-set "$dev" --connect || true
+  line="$(seed_line)"
+  case "$line" in
+    *state=connected*)
+      echo "spike-seed: OK ${dev} connected now on ${vm}"
+      return 0
+      ;;
+  esac
+  echo "spike-seed: WARNING: ${dev} not confirmed connected: ${line}" >&2
+  echo "spike-seed: once ${vm} runs: bash scripts/spike-seed.sh connect" >&2
+  return 1
 }
 
 listener_pids() {
@@ -162,13 +209,16 @@ attach() {
     echo "spike-seed: ${iso} missing; run build first" >&2
     exit 1
   fi
-  if [ -n "$(seed_device)" ]; then
+  if [ -z "$(seed_device)" ]; then
+    require_stopped
+    prlctl set "$vm" --device-add cdrom --image "$iso" --connect
+    echo "spike-seed: OK attached ${iso} to ${vm}"
+  else
     echo "spike-seed: OK seed CD already attached to ${vm}"
-    return 0
   fi
-  require_stopped
-  prlctl set "$vm" --device-add cdrom --image "$iso"
-  echo "spike-seed: OK attached ${iso} to ${vm}"
+  if ! connect_seed; then
+    echo "spike-seed: WARNING: seed CD connection unconfirmed; after start run: bash scripts/spike-seed.sh connect" >&2
+  fi
 }
 
 detach() {
@@ -254,11 +304,12 @@ teardown() {
 case "$cmd" in
   build) build ;;
   attach) attach ;;
+  connect) connect_seed ;;
   detach) detach ;;
   unstick) unstick ;;
   teardown) teardown ;;
   *)
-    echo "usage: bash scripts/spike-seed.sh <build|attach|detach|unstick|teardown> [${ALLOWED_VM}]" >&2
+    echo "usage: bash scripts/spike-seed.sh <build|attach|connect|detach|unstick|teardown> [${ALLOWED_VM}]" >&2
     exit 64
     ;;
 esac
