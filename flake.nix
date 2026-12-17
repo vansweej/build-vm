@@ -245,17 +245,23 @@
                   ''
               );
 
-            # The spike config and the 4b2 stack-swap probe instantiate
+            # The spike config and the 4a/4b/4b2 probes instantiate
             # (assertions included) and resolve their dev-only pieces. The
-            # seed device unit name is compared against a literal so the
-            # utils.escapeSystemdPath result is pinned.
+            # seed import is started by a udev SYSTEMD_WANTS rule
+            # (spike-seed-hotplug) plus a multi-user.target boot unit
+            # (spike-seed), never by a device-unit want, and the root-only
+            # spike-h2 helper is installed.
             dev-merged = pkgs.runCommand "dev-merged-check" { } (
               let
                 dcfg = self.nixosConfigurations.spike-nixos.config;
                 b2cfg = self.nixosConfigurations.spike-nixos-4b2.config;
                 toplevelPath = builtins.unsafeDiscardStringContext dcfg.system.build.toplevel.drvPath;
                 b2ToplevelPath = builtins.unsafeDiscardStringContext b2cfg.system.build.toplevel.drvPath;
-                seedDevUnit = "dev-disk-by\\x2dlabel-NIXSEED.device";
+                aToplevelPath = builtins.unsafeDiscardStringContext self.nixosConfigurations.spike-nixos-4a.config.system.build.toplevel.drvPath;
+                bToplevelPath = builtins.unsafeDiscardStringContext self.nixosConfigurations.spike-nixos-4b.config.system.build.toplevel.drvPath;
+                hasH2 = c: builtins.any (p: (p.name or "") == "spike-h2") c.environment.systemPackages;
+                udevRules = dcfg.services.udev.extraRules;
+                hotplug = dcfg.systemd.services.spike-seed-hotplug or null;
                 seed = dcfg.systemd.services.spike-seed or null;
                 tunnel = dcfg.systemd.services.spike-tunnel or null;
                 allChecks = [
@@ -266,8 +272,21 @@
                   (dcfg.services.getty.autologinUser == "root")
                   (tunnel != null && builtins.elem "multi-user.target" tunnel.wantedBy)
                   (tunnel != null && builtins.elem "spike-seed.service" tunnel.after)
-                  (seed != null && builtins.elem seedDevUnit seed.wantedBy)
-                  (seed != null && builtins.elem seedDevUnit seed.bindsTo)
+                  (seed != null && builtins.elem "multi-user.target" seed.wantedBy)
+                  (seed != null && (seed.serviceConfig.RemainAfterExit or false))
+                  (seed != null && seed.bindsTo == [ ])
+                  (hotplug != null && hotplug.wantedBy == [ ])
+                  (
+                    seed != null
+                    && hotplug != null
+                    && !(builtins.any (u: nixpkgs.lib.hasPrefix "dev-" u) (seed.wantedBy ++ hotplug.wantedBy))
+                  )
+                  (nixpkgs.lib.hasInfix "SYSTEMD_WANTS" udevRules)
+                  (nixpkgs.lib.hasInfix "spike-seed-hotplug.service" udevRules)
+                  (hasH2 dcfg)
+                  (hasH2 b2cfg)
+                  (builtins.seq aToplevelPath true)
+                  (builtins.seq bToplevelPath true)
                   (!(builtins.elem "wheel" dcfg.users.users.ai.extraGroups))
                   dcfg.users.users.ai.linger
                   (dcfg.networking.nameservers == [ ])
