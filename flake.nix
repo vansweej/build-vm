@@ -32,7 +32,12 @@
         nixpkgs.lib.nixosSystem {
           inherit system;
           specialArgs = { inherit hostCfg; };
-          modules = [ ./base.nix ] ++ (if role == "base" then [ ] else [ ./roles/${role}.nix ]);
+          modules = [
+            disko.nixosModules.disko
+            ./disk.nix
+            ./base.nix
+          ]
+          ++ (if role == "base" then [ ] else [ ./roles/${role}.nix ]);
         };
     in
     {
@@ -60,8 +65,31 @@
           hostCfg = testHostCfg;
         };
         tcfg = testSystem.config;
+
+        installScript = pkgs.writeShellApplication {
+          name = "build-vm-install";
+          runtimeInputs = [
+            disko.packages.${system}.disko
+            pkgs.util-linux
+          ];
+          text = builtins.readFile ./scripts/install.sh;
+        };
       in
       {
+        # One-command installer for the official NixOS aarch64 ISO:
+        #   sudo nix --extra-experimental-features 'nix-command flakes' \
+        #     run github:vansweej/build-vm#install -- spike-nixos
+        # disko partitions/formats the disk (GPT partition labels, no UUIDs),
+        # then nixos-install installs from the same public flake ref. Only
+        # exposed for aarch64-linux, the installer's own system.
+        apps = nixpkgs.lib.optionalAttrs (system == "aarch64-linux") {
+          install = {
+            type = "app";
+            program = "${installScript}/bin/build-vm-install";
+            meta.description = "Install a build-vm NixOS config onto this VM's disk (destructive)";
+          };
+        };
+
         # Cheap, instantiation-only sanity check: forces the toplevel
         # derivation path without realising it. Does NOT prove buildability;
         # it only proves the config instantiates cleanly on the eval host
@@ -105,6 +133,8 @@
                   tunnelUnit != null && builtins.elem "multi-user.target" tunnelUnit.wantedBy;
                 allChecks = [
                   (tcfg.services.openssh.settings.PasswordAuthentication == false)
+                  (nixpkgs.lib.hasPrefix "/dev/disk/by-partlabel/" tcfg.fileSystems."/".device)
+                  (nixpkgs.lib.hasPrefix "/dev/disk/by-partlabel/" tcfg.fileSystems."/boot".device)
                   tcfg.networking.useNetworkd
                   (tcfg.networking.nameservers == [ ])
                   tcfg.services.resolved.enable

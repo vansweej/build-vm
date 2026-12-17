@@ -26,26 +26,6 @@ in
       default = hostCfg.authorizedKeys;
       description = "Public keys authorized for the parallels and root users on the guest.";
     };
-    rootDevice = lib.mkOption {
-      type = lib.types.str;
-      default = hostCfg.rootDevice;
-      description = "Per-host root filesystem device (by-uuid, since the installer does not label partitions).";
-    };
-    rootFsType = lib.mkOption {
-      type = lib.types.str;
-      default = hostCfg.rootFsType;
-      description = "Per-host root filesystem type.";
-    };
-    bootDevice = lib.mkOption {
-      type = lib.types.str;
-      default = hostCfg.bootDevice;
-      description = "Per-host ESP (/boot) device (by-uuid).";
-    };
-    bootFsType = lib.mkOption {
-      type = lib.types.str;
-      default = hostCfg.bootFsType;
-      description = "Per-host ESP (/boot) filesystem type.";
-    };
   };
 
   config = {
@@ -61,20 +41,12 @@ in
       }
     ];
 
-    # --- Minimal boot/fs/stateVersion floor (A8) ---------------------------
-    # This is only enough for `toplevel` to be reachable at eval time.
-    # Values come from hostCfg (per-host, via buildVm.rootDevice/rootFsType/
-    # bootDevice/bootFsType) rather than a hardcoded guess, because the
-    # NixOS installer does not label partitions by default: an earlier
-    # generic "/dev/disk/by-label/nixos" stub matched no real disk and hung
-    # early boot (systemd/initrd waiting indefinitely for a device that
-    # never appears -- discovered live in Phase 7). If this flake is ever
-    # changed to import a real hardware-configuration.nix (e.g. via an
-    # absolute-path module added at deploy time), that would override these
-    # mkDefault values with the installer's own detection; for now, the
-    # per-host hostCfg values are the source of truth.
-    # Never place the Nix store on prl_fs (the Parallels shared filesystem) --
-    # it does not support the features the store needs.
+    # --- Boot/stateVersion floor -------------------------------------------
+    # Filesystems are not declared here: disk.nix (disko) owns the layout and
+    # generates them from GPT partition labels, so a re-rolled VM needs no
+    # per-host disk edits (the old per-host UUID stubs had to be edited on
+    # every re-roll in Phase 7). Never place the Nix store on prl_fs (the
+    # Parallels shared filesystem) -- it does not support what the store needs.
     boot.loader.systemd-boot.enable = lib.mkDefault true;
     # false, not true: a precaution, not a confirmed fix. Live `nixos-rebuild
     # switch` repeatedly froze this VM hard (0% CPU, network unreachable,
@@ -87,17 +59,14 @@ in
     # anyway, not because it was proven to matter.
     boot.loader.efi.canTouchEfiVariables = lib.mkDefault false;
 
-    fileSystems."/" = lib.mkDefault {
-      device = cfg.rootDevice;
-      fsType = cfg.rootFsType;
-    };
-
-    fileSystems."/boot" = lib.mkDefault {
-      device = cfg.bootDevice;
-      fsType = cfg.bootFsType;
-    };
-
     system.stateVersion = "24.05";
+
+    # Flakes on the installed system: the guest only ever deploys with
+    # `nixos-rebuild ... --flake github:vansweej/build-vm[/<rev>]#<name>`.
+    nix.settings.experimental-features = [
+      "nix-command"
+      "flakes"
+    ];
 
     # --- DHCP networking via systemd-networkd + resolved -------------------
     # Address AND DNS come from the Parallels Shared-network DHCP lease. No
