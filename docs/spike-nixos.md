@@ -178,6 +178,10 @@ rsync of a work directory to `spike-nixos:work/` worked. A
 | `spike-h2: command not found` | a snapshot from before Run B was restored; restore a newer one |
 | tunnel down for about a minute after the 4b2 switch | expected: the stack swap changes the IP; autossh recovers |
 
+## Forking this repo
+
+To fork this repo, adapt it and stand up your own spike VM, see `docs/fork-guide.md`.
+
 ## Caveats
 
 - The H1 verdicts hold only for the recorded networks (home, office) and

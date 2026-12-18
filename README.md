@@ -69,3 +69,5 @@ guest-to-Mac tunnel key is generated on the Mac and delivered on a per-VM
 seed CD, which supersedes the "key generated on the guest" description
 above; the spike tunnel uses Mac `localhost:2232`. After a guest reset or
 a snapshot restore, run `bash scripts/spike-seed.sh unstick`.
+
+To fork this repo and stand up your own spike VM, see `docs/fork-guide.md`.
