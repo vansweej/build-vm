@@ -1,5 +1,15 @@
 # SSH foundation runbook (`build-vm` M0)
 
+> **Partly superseded by the spike (see `docs/spike-nixos.md`):** the
+> spike VM `spike-nixos` uses a reverse tunnel to Mac `localhost:2232`
+> instead of the legacy port described below, takes its address and DNS
+> from DHCP (no hardcoded resolver), and enrolls its keys from a per-VM
+> seed CD instead of a key generated on the guest. `base.nix` no longer
+> contains the tunnel, a static address or UUID filesystems; disko
+> partition labels replace them. A VM installed before that change does
+> not boot a generation built from `main`: reinstall it with the install
+> app. The rest of this document is the historical record of M0.
+
 > **Status at end of this document: see the "SESSION BOUNDARY — resume
 > here" marker and state block in the Manual Gate table below.** This
 > runbook is written/updated across this session as Phases 6 and 7
